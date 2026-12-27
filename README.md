@@ -123,12 +123,15 @@ TOOLS+=(
 # Regression tests for the interactive selection mapping (no dependencies)
 bash tests/test_selection_mapping.sh
 
+# Regression tests for the version detection (no dependencies)
+bash tests/test_version_detection.sh
+
 # Machine checks: Homebrew, iTerm2, Oh My Zsh, shell aliases
 bats test_tooling_setup.bats
 ```
 
-The first suite runs in CI (see `.github/workflows/lint.yml`); the BATS suite is
-local-only because it inspects the machine it runs on.
+The first two suites run in CI (see `.github/workflows/lint.yml`); the BATS suite
+is local-only because it inspects the machine it runs on.
 
 ## 🐛 Troubleshooting
 
