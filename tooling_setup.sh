@@ -163,7 +163,10 @@ tool_is_outdated() {
   else
     outdated="$OUTDATED_FORMULAS"
   fi
-  printf '%s\n' "$outdated" | grep -qxF "$brew_name"
+  # A here-string is used instead of a pipe: with "set -o pipefail" a
+  # "printf | grep -q" pipeline is racy, because grep exits before printf has
+  # written everything and the pipeline then reports the wrong exit code.
+  grep -qxF "$brew_name" <<<"$outdated"
 }
 
 detect_tools() {
