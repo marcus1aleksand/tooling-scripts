@@ -127,6 +127,48 @@ tool_index() {
   return 0
 }
 
+# brew_installed_version prints the installed version of a formula or a cask.
+#
+# "brew info" cannot be used for this: the last token of its first line is not
+# the version. For a formula it is "HEAD" ("==> git: stable 2.98.0 (bottled),
+# HEAD") and for a cask it is the update policy ("==> iterm2 (iTerm2): 3.7.11
+# (auto_updates)"). "brew list --versions" prints "<name> <version>" instead.
+brew_installed_version() {
+  local brew_name="$1" type="$2" out=""
+  if [[ "$type" == "cask" ]]; then
+    out=$(brew list --versions --cask "$brew_name" 2>/dev/null | head -1 || true)
+  else
+    out=$(brew list --versions "$brew_name" 2>/dev/null | head -1 || true)
+  fi
+  printf '%s' "$out" | awk '{print $2}'
+}
+
+# The outdated tools are collected once and then looked up per tool.
+OUTDATED_FORMULAS=""
+OUTDATED_CASKS=""
+
+refresh_outdated_lists() {
+  OUTDATED_FORMULAS=$(brew outdated --formula 2>/dev/null || true)
+  OUTDATED_CASKS=$(brew outdated --cask 2>/dev/null || true)
+}
+
+# tool_is_outdated reports whether brew lists the tool as outdated.
+#
+# The exit code of "brew outdated --formula <name>" cannot be used for this:
+# it returns 1 for outdated tools as well.
+tool_is_outdated() {
+  local brew_name="$1" type="$2" outdated=""
+  if [[ "$type" == "cask" ]]; then
+    outdated="$OUTDATED_CASKS"
+  else
+    outdated="$OUTDATED_FORMULAS"
+  fi
+  # A here-string is used instead of a pipe: with "set -o pipefail" a
+  # "printf | grep -q" pipeline is racy, because grep exits before printf has
+  # written everything and the pipeline then reports the wrong exit code.
+  grep -qxF "$brew_name" <<<"$outdated"
+}
+
 detect_tools() {
   header "🔍  Scanning installed tools"
   local type brew_name display version_cmd ver i
@@ -149,12 +191,8 @@ detect_tools() {
       ver=$(eval "$version_cmd" 2>/dev/null | head -1 | sed 's/^[^0-9]*//' | cut -d' ' -f1 | tr -d ',' || true)
     fi
     if [[ $installed -eq 1 && -z "$ver" ]]; then
-      # Fallback: get version from brew info
-      if [[ "$type" == "cask" ]]; then
-        ver=$(brew info --cask "$brew_name" 2>/dev/null | head -1 | awk '{print $NF}' || true)
-      else
-        ver=$(brew info "$brew_name" 2>/dev/null | head -1 | awk '{print $NF}' || true)
-      fi
+      # Fallback: ask brew for the installed version.
+      ver=$(brew_installed_version "$brew_name" "$type")
     fi
     INSTALLED_VERSION[$i]="${ver:-unknown}"
 
@@ -330,6 +368,10 @@ execute_plan() {
   local type brew_name display version_cmd i
   local total=0 done_count=0 fail_count=0
 
+  # Collect the outdated tools once, so the update step can tell an already
+  # current tool apart from an upgrade that actually failed.
+  refresh_outdated_lists
+
   # Count selected
   for i in "${!TOOLS[@]}"; do
     IFS='|' read -r type brew_name display version_cmd <<<"${TOOLS[$i]}"
@@ -346,18 +388,24 @@ execute_plan() {
     printf "${BOLD}[%d/%d]${NC} " "$done_count" "$total"
 
     if [[ "${IS_INSTALLED[$i]:-0}" -eq 1 ]]; then
+      if ! tool_is_outdated "$brew_name" "$type"; then
+        printf "\r${BOLD}[%d/%d]${NC} ${GREEN}✓${NC} %s already latest\n" "$done_count" "$total" "$display"
+        continue
+      fi
       printf "Updating ${CYAN}%s${NC}…" "$display"
       if [[ "$type" == "cask" ]]; then
         if brew upgrade --cask "$brew_name" 2>/dev/null; then
           printf "\r${BOLD}[%d/%d]${NC} ${GREEN}✓${NC} %s updated\n" "$done_count" "$total" "$display"
         else
-          printf "\r${BOLD}[%d/%d]${NC} ${GREEN}✓${NC} %s already latest\n" "$done_count" "$total" "$display"
+          printf "\r${BOLD}[%d/%d]${NC} ${RED}✗${NC} %s update failed\n" "$done_count" "$total" "$display"
+          fail_count=$((fail_count + 1))
         fi
       else
         if brew upgrade "$brew_name" 2>/dev/null; then
           printf "\r${BOLD}[%d/%d]${NC} ${GREEN}✓${NC} %s updated\n" "$done_count" "$total" "$display"
         else
-          printf "\r${BOLD}[%d/%d]${NC} ${GREEN}✓${NC} %s already latest\n" "$done_count" "$total" "$display"
+          printf "\r${BOLD}[%d/%d]${NC} ${RED}✗${NC} %s update failed\n" "$done_count" "$total" "$display"
+          fail_count=$((fail_count + 1))
         fi
       fi
     else

@@ -60,3 +60,6 @@ jobs:
 
       - name: Run selection mapping regression tests
         run: bash tests/test_selection_mapping.sh
+
+      - name: Run version detection regression tests
+        run: bash tests/test_version_detection.sh
